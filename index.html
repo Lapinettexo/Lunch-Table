@@ -136,8 +136,9 @@ async function removeMeal(id){
 async function login(e){
   e.preventDefault();
   const email = e.target.email.value.trim();
-  const { error } = await sb.auth.signInWithOtp({ email, options:{ shouldCreateUser: false, emailRedirectTo: location.href.split("#")[0] }});
-  $app.innerHTML = error ? `<p class="empty">This email isn’t on the guest list yet. Ask the host to invite you.</p>` : `<p class="empty">📬 Check your inbox for the login link.</p>`;
+  const password = e.target.password.value;
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) document.getElementById("loginErr").textContent = "Wrong email or password.";
 }
 
 // ---------- UI ----------
@@ -159,8 +160,9 @@ function dutyCard(isToday){
 function render(){
   if (!DEMO && !user) {
     $app.innerHTML = `<form class="add" onsubmit="login(event)"><b>Sign in</b>
-      <input type="email" name="email" placeholder="your@email.com" required>
-      <button class="primary">Send me a login link</button></form>`;
+      <input type="email" name="email" placeholder="your@email.com" required autocomplete="username">
+      <input type="password" name="password" placeholder="Password" required autocomplete="current-password">
+      <button class="primary">Sign in</button><div id="loginErr" class="who"></div></form>`;
     return;
   }
   const isToday = day === isoDay(new Date());
