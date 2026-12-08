@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lunch Table</title>
+<meta name="claude:search" content="A small shared lunch board for a group of friends. Each morning everyone posts the dish they brought, with an optional photo, so the group sees what the table will eat that day. Warm, simple card layout; similar to a potluck planner.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#faf6f0;--card:#fff;--ink:#2b2420;--muted:#7a6e65;--accent:#d9562b;--line:#eadfd2;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1815;--card:#26211d;--ink:#f3ebe3;--muted:#a79a8e;--accent:#f07a50;--line:#3a322b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#1c1815;--card:#26211d;--ink:#f3ebe3;--muted:#a79a8e;--accent:#f07a50;--line:#3a322b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:28px;margin:8px 0 2px}
+.sub{color:var(--muted);margin:0 0 18px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px}
+button,input,textarea{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px 14px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+input[type=text],input[type=email],textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin-bottom:14px}
+.card img{width:100%;max-height:300px;object-fit:cover;display:block}
+.card .body{padding:12px 16px 14px}
+.card h3{margin:0 0 2px;font-size:18px}
+.who{color:var(--muted);font-size:14px}
+.card p{margin:6px 0 0}
+.del{float:right;font-size:13px;padding:4px 10px}
+form.add{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;display:grid;gap:10px;margin-bottom:22px}
+.empty{text-align:center;color:var(--muted);padding:30px 0}
+.demo{background:var(--card);border:1px dashed var(--accent);border-radius:12px;padding:8px 12px;font-size:14px;margin-bottom:14px}
+.row{display:flex;gap:8px;align-items:center}
+.duty{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
+.duty label{font-size:14px;color:var(--muted);display:block}
+select{width:100%;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit}
+</style>
+</head>
+<body>
+<main>
+  <h1>🥘 Lunch Table</h1>
+  <p class="sub">What’s on the table today?</p>
+  <div id="app"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ====== CONFIG: paste your Supabase values here (leave empty = demo mode) ======
+const SUPABASE_URL = "";
+const SUPABASE_ANON_KEY = "";
+const BUCKET = "meal-photos";
+// ================================================================================
+
+const DEMO = !SUPABASE_URL;
+const $app = document.getElementById("app");
+let sb, user = null, meals = [], people = [], duty = [], day = isoDay(new Date());
+
+function isoDay(d){ return new Date(d - d.getTimezoneOffset()*6e4).toISOString().slice(0,10); }
+function shift(n){ if (n > 0 && day >= isoDay(new Date())) return; const d = new Date(day + "T12:00"); d.setDate(d.getDate()+n); day = isoDay(d); load(); }
+function esc(s){ return String(s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function emoji(e,c){ return "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='600' height='320'><rect width='600' height='320' fill='${c}'/><text x='300' y='200' font-size='130' text-anchor='middle'>${e}</text></svg>`); }
+
+// Resize photos in the browser before upload (phone photos are huge)
+function shrink(file, max=1280){
+  return new Promise(res => {
+    const img = new Image(); img.onload = () => {
+      const k = Math.min(1, max/Math.max(img.width,img.height));
+      const c = document.createElement("canvas"); c.width = img.width*k; c.height = img.height*k;
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+      c.toBlob(b => res(b), "image/jpeg", .8);
+    }; img.src = URL.createObjectURL(file);
+  });
+}
+const toDataURL = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+
+// ---------- Data layer ----------
+const demoMeals = [
+  {id:1,user_id:"a",who:"Sara",meal_date:day,title:"Chicken couscous",description:"Big tupperware, enough for four.",photo:emoji("🍲","#f6d9a8")},
+  {id:2,user_id:"b",who:"Yacine",meal_date:day,title:"Tuna & potato salad",description:"With lemon and olives.",photo:emoji("🥗","#cfe5c4")},
+  {id:3,user_id:"c",who:"Imene",meal_date:day,title:"Date cookies",description:"For dessert, homemade.",photo:emoji("🍪","#ecd3c0")}
+];
+
+const demoPeople = [{id:"a",name:"Sara"},{id:"b",name:"Yacine"},{id:"c",name:"Imene"},{id:"me",name:"You"}];
+const ago = n => { const d = new Date(); d.setDate(d.getDate()-n); return isoDay(d); };
+const demoDuty = [{day:ago(1),planned_by:"a",done_by:"b"},{day:ago(2),planned_by:"c",done_by:"c"},{day:ago(3),planned_by:"b",done_by:"b"},{day:ago(4),planned_by:"a",done_by:"a"}];
+
+async function load(){
+  if (DEMO) { people = demoPeople; duty = demoDuty; }
+  else {
+    const [p, d] = await Promise.all([sb.from("profiles").select("id, display_name"), sb.from("dish_duty").select("*")]);
+    people = (p.data || []).map(x => ({ id: x.id, name: x.display_name })); duty = d.data || [];
+  }
+  if (DEMO) meals = demoMeals.filter(m => m.meal_date === day);
+  else {
+    const { data, error } = await sb.from("meals").select("*, profiles(display_name)").eq("meal_date", day).order("created_at");
+    if (error) return alert(error.message);
+    meals = data.map(m => ({...m, who: m.profiles?.display_name || "Friend",
+      photo: m.photo_path ? sb.storage.from(BUCKET).getPublicUrl(m.photo_path).data.publicUrl : null}));
+  }
+  render();
+}
+
+async function addMeal(e){
+  e.preventDefault();
+  const f = e.target, file = f.photo.files[0], btn = f.querySelector(".primary");
+  btn.disabled = true; btn.textContent = "Saving…";
+  const row = { title: f.title.value.trim(), description: f.description.value.trim(), meal_date: day };
+  if (DEMO) {
+    const photo = file ? await toDataURL(await shrink(file)) : null;
+    demoMeals.push({...row, id: Date.now(), user_id: "me", who: "You", photo});
+  } else {
+    let photo_path = null;
+    if (file) {
+      photo_path = `${user.id}/${Date.now()}.jpg`;
+      const { error } = await sb.storage.from(BUCKET).upload(photo_path, await shrink(file), {contentType:"image/jpeg"});
+      if (error) { btn.disabled = false; return alert(error.message); }
+    }
+    const { error } = await sb.from("meals").insert({...row, user_id: user.id, photo_path});
+    if (error) { btn.disabled = false; return alert(error.message); }
+  }
+  load();
+}
+
+async function setDuty(field, val){
+  const cur = duty.find(x => x.day === day) || {};
+  const row = { day, planned_by: cur.planned_by || null, done_by: cur.done_by || null, [field]: val || null };
+  if (DEMO) { const i = demoDuty.findIndex(x => x.day === day); i < 0 ? demoDuty.push(row) : demoDuty[i] = row; }
+  else { const { error } = await sb.from("dish_duty").upsert(row); if (error) return alert(error.message); }
+  load();
+}
+
+async function removeMeal(id){
+  if (DEMO) demoMeals.splice(demoMeals.findIndex(m => m.id === id), 1);
+  else await sb.from("meals").delete().eq("id", id);
+  load();
+}
+
+async function login(e){
+  e.preventDefault();
+  const email = e.target.email.value.trim();
+  const { error } = await sb.auth.signInWithOtp({ email, options:{ shouldCreateUser: false, emailRedirectTo: location.href.split("#")[0] }});
+  $app.innerHTML = error ? `<p class="empty">This email isn’t on the guest list yet. Ask the host to invite you.</p>` : `<p class="empty">📬 Check your inbox for the login link.</p>`;
+}
+
+// ---------- UI ----------
+function dutyCard(isToday){
+  const cur = duty.find(x => x.day === day) || {};
+  const name = id => people.find(p => p.id === id)?.name || "—";
+  const sel = (field, label) => isToday
+    ? `<label>${label}<select onchange="setDuty('${field}', this.value)"><option value="">—</option>${people.map(p => `<option value="${p.id}" ${cur[field] === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>`
+    : `<div class="who">${label}: <b>${esc(name(cur[field]))}</b></div>`;
+  const off = cur.planned_by && cur.done_by && cur.planned_by !== cur.done_by;
+  const tally = people.map(p => [p.name, duty.filter(x => x.done_by === p.id).length]).filter(t => t[1]).sort((a, b) => b[1] - a[1]);
+  return `<div class="card"><div class="body">
+    <h3>🧽 Dishes</h3>
+    <div class="duty">${sel("planned_by", "Planned")}${sel("done_by", "Done by")}</div>
+    ${off ? `<p class="who">⚠️ Not as planned: ${esc(name(cur.done_by))} stepped in for ${esc(name(cur.planned_by))}.</p>` : ""}
+    ${tally.length ? `<p class="who">Total so far: ${tally.map(t => `${esc(t[0])} ${t[1]}`).join(" · ")}</p>` : ""}
+  </div></div>`;
+}
+function render(){
+  if (!DEMO && !user) {
+    $app.innerHTML = `<form class="add" onsubmit="login(event)"><b>Sign in</b>
+      <input type="email" name="email" placeholder="your@email.com" required>
+      <button class="primary">Send me a login link</button></form>`;
+    return;
+  }
+  const isToday = day === isoDay(new Date());
+  const label = isToday ? "Today" : new Date(day+"T12:00").toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"short"});
+  $app.innerHTML = `
+    ${DEMO ? `<div class="demo">Demo mode: nothing is saved. Add your Supabase keys in <code>index.html</code> to go live.</div>` : ""}
+    <div class="bar">
+      <button onclick="shift(-1)">←</button><b>${esc(label)}</b><button onclick="shift(1)" ${isToday ? 'style="visibility:hidden" disabled' : ""}>→</button>
+    </div>
+    ${isToday ? `<form class="add" onsubmit="addMeal(event)">
+      <input type="text" name="title" placeholder="What did you bring?" required maxlength="80">
+      <textarea name="description" rows="2" placeholder="Details (optional)" maxlength="300"></textarea>
+      <input type="file" name="photo" accept="image/*">
+      <button class="primary">Add to the table</button>
+    </form>` : ""}
+    ${meals.length ? meals.map(m => `
+      <div class="card">
+        ${m.photo ? `<img src="${m.photo}" alt="${esc(m.title)}">` : ""}
+        <div class="body">
+          ${isToday && m.user_id === (user?.id) ? `<button class="del" onclick="removeMeal(${typeof m.id==="number"?m.id:`'${m.id}'`})">Delete</button>` : ""}
+          <h3>${esc(m.title)}</h3><div class="who">by ${esc(m.who)}</div>
+          ${m.description ? `<p>${esc(m.description)}</p>` : ""}
+        </div>
+      </div>`).join("") : `<div class="empty">Nothing yet. Be the first to add a dish 🍽️</div>`}
+    ${dutyCard(isToday)}
+    ${!DEMO ? `<p class="empty"><button onclick="sb.auth.signOut()">Sign out</button></p>` : ""}`;
+}
+
+// ---------- Start ----------
+(async () => {
+  if (DEMO) { user = { id: "me" }; return load(); }
+  sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const setUser = async s => {
+    user = s?.user || null;
+    if (user) await sb.from("profiles").upsert({ id: user.id, display_name: user.email.split("@")[0] }, { ignoreDuplicates: true });
+    user ? load() : render();
+  };
+  sb.auth.onAuthStateChange((_, s) => setUser(s));
+  const { data } = await sb.auth.getSession(); setUser(data.session);
+})();
+</script>
+</body>
+</html>
