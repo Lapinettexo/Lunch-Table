@@ -83,6 +83,13 @@ const ago = n => { const d = new Date(); d.setDate(d.getDate()-n); return isoDay
 const demoDuty = [{day:ago(1),planned_by:"a",done_by:"b"},{day:ago(2),planned_by:"c",done_by:"c"},{day:ago(3),planned_by:"b",done_by:"b"},{day:ago(4),planned_by:"a",done_by:"a"}];
 
 async function load(){
+  try { await loadInner(); } catch (err) { showError(err); }
+}
+function showError(err){
+  $app.innerHTML = `<p class="empty">Something went wrong: ${esc(err.message || err)}</p>` + (DEMO ? "" : `<p class="empty"><button onclick="sb.auth.signOut()">Sign out</button></p>`);
+}
+
+async function loadInner(){
   if (DEMO) { people = demoPeople; duty = demoDuty; }
   else {
     const [p, d] = await Promise.all([sb.from("profiles").select("id, display_name"), sb.from("dish_duty").select("*")]);
@@ -91,7 +98,7 @@ async function load(){
   if (DEMO) meals = demoMeals.filter(m => m.meal_date === day);
   else {
     const { data, error } = await sb.from("meals").select("*, profiles(display_name)").eq("meal_date", day).order("created_at");
-    if (error) return alert(error.message);
+    if (error) throw error;
     meals = data.map(m => ({...m, who: m.profiles?.display_name || "Friend",
       photo: m.photo_path ? sb.storage.from(BUCKET).getPublicUrl(m.photo_path).data.publicUrl : null}));
   }
