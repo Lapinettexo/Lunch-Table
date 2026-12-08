@@ -42,10 +42,10 @@ select{width:100%;padding:8px;border:1px solid var(--line);border-radius:10px;ba
   <div id="app"></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
 <script>
-// ====== CONFIG: paste your Supabase values here (leave empty = demo mode) ======
-const SUPABASE_URL = "";
-const SUPABASE_ANON_KEY = "";
+// Keys come from config.js (gitignored). Missing or empty = demo mode.
+const { SUPABASE_URL = "", SUPABASE_ANON_KEY = "" } = window.APP_CONFIG || {};
 const BUCKET = "meal-photos";
 // ================================================================================
 
