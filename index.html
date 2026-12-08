@@ -210,7 +210,7 @@ function render(){
     if (user) await sb.from("profiles").upsert({ id: user.id, display_name: user.email.split("@")[0] }, { ignoreDuplicates: true });
     user ? load() : render();
   };
-  sb.auth.onAuthStateChange((_, s) => setUser(s));
+  sb.auth.onAuthStateChange((_, s) => { setTimeout(() => setUser(s).catch(showError), 0); });
   const { data } = await sb.auth.getSession(); setUser(data.session);
 })();
 </script>
